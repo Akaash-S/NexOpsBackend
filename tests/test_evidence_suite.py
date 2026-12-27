@@ -9,7 +9,9 @@ import pytest_asyncio
 import uuid
 import sys
 import os
+from fastapi import Depends
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 import httpx
 
@@ -17,7 +19,8 @@ import httpx
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from app.main import app
-from app.core.database import async_session
+from app.core.database import async_session, get_session
+from tests.conftest import owner_session
 from app.core.rls import rls_bypass
 from app.api.routes.integrations import _make_pd_uid_token, _verify_pd_uid_token
 from app.models.workspace import Workspace
@@ -164,9 +167,17 @@ async def test_5_postmortem_api_lifecycle():
     test_email = f"pytest-{uuid.uuid4().hex[:6]}@nexops.io"
 
     test_user = User(id=test_user_id, email=test_email, full_name="Pytest Runner", workspace_id=test_ws_id, role="member")
-    app.dependency_overrides[get_current_user] = lambda: test_user
 
-    async with async_session() as session:
+    async def _override_user(session: AsyncSession = Depends(get_session)):
+        await session.execute(
+            text("SELECT set_config('nexops.current_workspace_id', :ws, false), set_config('nexops.bypass_rls', 'false', false)"),
+            {"ws": test_ws_id},
+        )
+        return test_user
+
+    app.dependency_overrides[get_current_user] = _override_user
+
+    async with owner_session() as session:
         ws = Workspace(id=test_ws_id, name="Pytest Workspace", slug=test_ws_id, show_extended_navigation=True)
         session.add(ws)
         await session.commit()
@@ -202,12 +213,15 @@ async def test_5_postmortem_api_lifecycle():
             assert res_pub.status_code == 200
             assert res_pub.json().get("status") == "published"
     finally:
-        async with async_session() as session:
-            pm = await session.get(Postmortem, pm_data["id"]) if 'pm_data' in locals() else None
+        async with owner_session() as session:
+            pms = (await session.execute(select(Postmortem).where(Postmortem.incident_id == test_inc_id))).scalars().all()
+            for pm in pms:
+                await session.delete(pm)
+            if pms:
+                await session.commit()
             inc_obj = await session.get(Incident, test_inc_id)
             u_obj = await session.get(User, test_user_id)
             ws_obj = await session.get(Workspace, test_ws_id)
-            if pm: await session.delete(pm); await session.commit()
             if inc_obj: await session.delete(inc_obj); await session.commit()
             if u_obj: await session.delete(u_obj); await session.commit()
             if ws_obj: await session.delete(ws_obj); await session.commit()
@@ -220,7 +234,7 @@ async def test_6_analytics_dashboard_endpoint():
     test_user = User(id="usr-pytest-analytics", email="analytics@nexops.io", full_name="Analytics Tester", workspace_id="ws-test-dummy", role="member")
     app.dependency_overrides[get_current_user] = lambda: test_user
 
-    async with async_session() as session:
+    async with owner_session() as session:
         ws = await session.get(Workspace, "ws-test-dummy")
         if not ws:
             ws = Workspace(id="ws-test-dummy", name="Dummy Test WS", show_extended_navigation=True)
@@ -240,6 +254,11 @@ async def test_6_analytics_dashboard_endpoint():
             assert "successRate" in data or "success_rate" in data
     finally:
         app.dependency_overrides.clear()
+        async with owner_session() as session:
+            ws = await session.get(Workspace, "ws-test-dummy")
+            if ws:
+                await session.delete(ws)
+                await session.commit()
 
 
 @pytest.mark.asyncio
@@ -248,7 +267,7 @@ async def test_7_events_list_endpoint():
     test_user = User(id="usr-pytest-events", email="events@nexops.io", full_name="Events Tester", workspace_id="ws-test-dummy", role="member")
     app.dependency_overrides[get_current_user] = lambda: test_user
 
-    async with async_session() as session:
+    async with owner_session() as session:
         ws = await session.get(Workspace, "ws-test-dummy")
         if not ws:
             ws = Workspace(id="ws-test-dummy", name="Dummy Test WS", show_extended_navigation=True)
@@ -266,6 +285,11 @@ async def test_7_events_list_endpoint():
             assert isinstance(res.json(), list)
     finally:
         app.dependency_overrides.clear()
+        async with owner_session() as session:
+            ws = await session.get(Workspace, "ws-test-dummy")
+            if ws:
+                await session.delete(ws)
+                await session.commit()
 
 
 @pytest.mark.asyncio
