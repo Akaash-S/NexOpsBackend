@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from app.main import app
 from app.core.database import async_session, get_session
 from tests.conftest import owner_session
-from app.core.rls import rls_bypass
+from app.core.rls import rls_bypass, set_tenant_context
 from app.api.routes.integrations import _make_pd_uid_token, _verify_pd_uid_token
 from app.models.workspace import Workspace
 from app.models.user import User
@@ -169,10 +169,7 @@ async def test_5_postmortem_api_lifecycle():
     test_user = User(id=test_user_id, email=test_email, full_name="Pytest Runner", workspace_id=test_ws_id, role="member")
 
     async def _override_user(session: AsyncSession = Depends(get_session)):
-        await session.execute(
-            text("SELECT set_config('nexops.current_workspace_id', :ws, false), set_config('nexops.bypass_rls', 'false', false)"),
-            {"ws": test_ws_id},
-        )
+        await set_tenant_context(session, workspace_id=test_ws_id)
         return test_user
 
     app.dependency_overrides[get_current_user] = _override_user

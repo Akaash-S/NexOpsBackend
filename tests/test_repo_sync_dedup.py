@@ -21,6 +21,7 @@ from sqlmodel import select
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from app.core.database import async_session
+from app.core.rls import set_tenant_context
 from tests.conftest import owner_session
 from app.models.repo import Repo
 from app.models.user import User
@@ -65,7 +66,7 @@ async def test_repo_sync_deduplication_and_constraint():
     try:
         # Step 1: Verify DB unique constraint raises IntegrityError on duplicate raw INSERT
         async with async_session() as session:
-            await session.execute(text("SELECT set_config('nexops.current_workspace_id', :ws_id, false)"), {"ws_id": test_ws_id})
+            await set_tenant_context(session, workspace_id=test_ws_id)
             user = await session.get(User, test_user_id)
             assert user is not None, "Test user must exist"
 
@@ -114,7 +115,7 @@ async def test_repo_sync_deduplication_and_constraint():
             mock_deps.return_value = []
 
             async with async_session() as session2:
-                await session2.execute(text("SELECT set_config('nexops.current_workspace_id', :ws_id, false)"), {"ws_id": test_ws_id})
+                await set_tenant_context(session2, workspace_id=test_ws_id)
                 user2 = await session2.get(User, test_user_id)
                 _active_sync_workspaces.add(test_ws_id)
                 try:
@@ -127,7 +128,7 @@ async def test_repo_sync_deduplication_and_constraint():
 
         # Step 3: Verify workspace-scoped upsert match (multi-user scenario: User B syncing User A's repo in same workspace)
         async with async_session() as session3:
-            await session3.execute(text("SELECT set_config('nexops.current_workspace_id', :ws_id, false)"), {"ws_id": test_ws_id})
+            await set_tenant_context(session3, workspace_id=test_ws_id)
             user_a_id = test_user_id
             user_b_id = f"usr_b_{uuid.uuid4().hex[:6]}"
             user_b = User(

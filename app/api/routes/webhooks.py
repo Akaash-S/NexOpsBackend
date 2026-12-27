@@ -13,7 +13,7 @@ from typing import Optional
 from app.core.database import get_session
 from app.core.config import settings
 from app.core.rate_limit import limiter
-from app.core.rls import rls_bypass  # Security audit P1-B4/B5: guaranteed-safe RLS bypass
+from app.core.rls import rls_bypass, set_tenant_context  # Security audit P1-B4/B5: guaranteed-safe RLS bypass
 from app.models.event import Event
 from app.models.repo import Repo
 from app.models.incident import Incident
@@ -84,10 +84,7 @@ async def verify_pagerduty_signature(
                     user = result.scalars().first()
                     if user:
                         # Set workspace and user context for the session (bypass already being reset by CM)
-                        await session.execute(
-                            text("SELECT set_config('nexops.current_workspace_id', :workspace_id, false), set_config('nexops.current_user_id', :user_id, false)"),
-                            {"workspace_id": user.workspace_id, "user_id": user.id}
-                        )
+                        await set_tenant_context(session, workspace_id=user.workspace_id, user_id=user.id)
                     if user and user.pagerduty_webhook_secret:
                         try:
                             webhook_secret = decrypt_secret(user.pagerduty_webhook_secret)
@@ -194,10 +191,7 @@ async def github_webhook_handler(
         repo = result.scalars().first()
         if repo:
             # Set workspace context (bypass resets to false when CM exits)
-            await session.execute(
-                text("SELECT set_config('nexops.current_workspace_id', :workspace_id, false)"),
-                {"workspace_id": repo.workspace_id}
-            )
+            await set_tenant_context(session, workspace_id=repo.workspace_id)
 
     if not repo:
         return JSONResponse(status_code=200, content={"status": "ignored", "reason": f"Repository {full_name} not tracked in NexOps"})
@@ -254,6 +248,8 @@ async def github_webhook_handler(
             
             async def _bg_sync(sync_req: SyncRequest, sync_user: User):
                 async with async_session() as bg_session:
+                    if sync_user.workspace_id:
+                        await set_tenant_context(bg_session, workspace_id=sync_user.workspace_id, user_id=sync_user.id)
                     await _perform_sync(sync_req, sync_user, bg_session)
                     await bg_session.commit()
 
@@ -451,10 +447,7 @@ async def pagerduty_webhook_handler(
         )
 
     # Set session RLS workspace context unconditionally
-    await session.execute(
-        text("SELECT set_config('nexops.current_workspace_id', :workspace_id, false)"),
-        {"workspace_id": target_workspace_id}
-    )
+    await set_tenant_context(session, workspace_id=target_workspace_id)
 
     # Hardened workspace-scoped idempotency check: unconditionally filtered by target_workspace_id
     if pd_event_id:

@@ -45,7 +45,9 @@ async def test_recalibration_below_threshold_returns_defaults():
 
     async with async_session() as session:
         await session.execute(text("RESET ROLE;"))
-        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+        from app.core.rls import TENANT_CONTEXT_KEY
+        session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
 
         ws_id = f"ws-recal-below-{uuid.uuid4().hex[:8]}"
         ws = Workspace(
@@ -163,7 +165,9 @@ async def test_recalibration_at_or_above_20_persists_new_weights():
 
     async with async_session() as session:
         await session.execute(text("RESET ROLE;"))
-        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+        from app.core.rls import TENANT_CONTEXT_KEY
+        session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
 
         ws_id = f"ws-recal-above-{uuid.uuid4().hex[:8]}"
         ws = Workspace(
@@ -292,7 +296,9 @@ async def test_recalibration_workspace_isolation():
 
     async with async_session() as session:
         await session.execute(text("RESET ROLE;"))
-        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+        from app.core.rls import TENANT_CONTEXT_KEY
+        session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
 
         ws_a_id = f"ws-iso-recal-a-{uuid.uuid4().hex[:8]}"
         ws_b_id = f"ws-iso-recal-b-{uuid.uuid4().hex[:8]}"

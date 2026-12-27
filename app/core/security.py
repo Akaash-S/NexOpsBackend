@@ -94,15 +94,9 @@ async def get_current_user(
     cached = await _get_user_from_cache(uid)
     if cached:
         user = User.model_validate(cached)
-        from sqlalchemy import text
         if user.workspace_id:
-            try:
-                await session.execute(
-                    text("SELECT set_config('nexops.current_workspace_id', :workspace_id, false), set_config('nexops.current_user_id', :user_id, false), set_config('nexops.bypass_rls', 'false', false)"),
-                    {"workspace_id": user.workspace_id, "user_id": user.id}
-                )
-            except Exception as rls_err:
-                logger.warning(f"RLS set_config execution skipped: {rls_err}")
+            from app.core.rls import set_tenant_context
+            await set_tenant_context(session, workspace_id=user.workspace_id, user_id=user.id)
         return user
 
     # Sync with database
@@ -204,15 +198,9 @@ async def get_current_user(
         # Store in Redis-backed cache (cross-process, TTL-expiring)
         await _set_user_in_cache(uid, user.model_dump(mode="json"))
 
-        from sqlalchemy import text
         if user.workspace_id:
-            try:
-                await session.execute(
-                    text("SELECT set_config('nexops.current_workspace_id', :workspace_id, false), set_config('nexops.current_user_id', :user_id, false), set_config('nexops.bypass_rls', 'false', false)"),
-                    {"workspace_id": user.workspace_id, "user_id": user.id}
-                )
-            except Exception as rls_err:
-                logger.warning(f"RLS set_config execution skipped: {rls_err}")
+            from app.core.rls import set_tenant_context
+            await set_tenant_context(session, workspace_id=user.workspace_id, user_id=user.id)
         return user
 
     except Exception as e:

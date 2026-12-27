@@ -26,6 +26,7 @@ from sqlmodel import select
 from app.main import app
 from app.core.config import settings
 from app.core.database import async_session
+from app.core.rls import set_tenant_context
 from tests.conftest import owner_session
 from app.core.crypto import encrypt_secret
 from app.api.routes.integrations import _make_pd_uid_token
@@ -325,7 +326,7 @@ async def test_base_table_refresh_merge_lifecycle():
 
     try:
         async with async_session() as session:
-            await session.execute(text("SELECT set_config('nexops.current_workspace_id', :ws, false)"), {"ws": ws_id})
+            await set_tenant_context(session, workspace_id=ws_id)
             # 1. Model Class 1: Workspace
             ws = Workspace(id=ws_id, name="Original WS", description="Initial description", color="red")
             session.add(ws)

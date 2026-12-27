@@ -20,38 +20,22 @@ router = APIRouter(prefix="/events", tags=["Events"])
 async def _run_automation(event_id: str):
     """Background task to process events without blocking the ingestion response."""
     from app.core.database import async_session
-    from app.core.rls import rls_bypass
-    from sqlalchemy import text
+    from app.core.rls import rls_bypass, set_tenant_context
     import logging
     logger = logging.getLogger("nexops.automation")
     
     async with async_session() as session:
-        try:
-            event = None
-            async with rls_bypass(session):
-                event = await event_service.get_event_by_id(session, event_id)
-                
-            if event:
-                logger.info(f"Running background automation for event {event.id} ({event.type}) in workspace {event.workspace_id}")
-                if event.workspace_id:
-                    await session.execute(
-                        text("SELECT set_config('nexops.current_workspace_id', :ws_id, false), set_config('nexops.bypass_rls', 'false', false)"),
-                        {"ws_id": event.workspace_id}
-                    )
-                await process_event(session, event)
-            else:
-                logger.warning(f"Background automation task could not find event {event_id}")
-        finally:
-            try:
-                await session.execute(text("RESET ALL;"))
-                await session.commit()
-            except Exception as reset_err:
-                logger.critical(f"CRITICAL: Failed to reset connection state in _run_automation: {reset_err}. Invalidating connection to prevent pool taint.")
-                try:
-                    conn = await session.connection()
-                    await conn.invalidate()
-                except Exception:
-                    pass
+        event = None
+        async with rls_bypass(session):
+            event = await event_service.get_event_by_id(session, event_id)
+            
+        if event:
+            logger.info(f"Running background automation for event {event.id} ({event.type}) in workspace {event.workspace_id}")
+            if event.workspace_id:
+                await set_tenant_context(session, workspace_id=event.workspace_id)
+            await process_event(session, event)
+        else:
+            logger.warning(f"Background automation task could not find event {event_id}")
 
 
 @router.post("", response_model=EventResponse, status_code=201)

@@ -34,7 +34,9 @@ async def test_sequential_event_replay_idempotency():
 
     async with async_session() as session:
         await session.execute(text("RESET ROLE;"))
-        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+        from app.core.rls import TENANT_CONTEXT_KEY
+        session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
 
         ws_id = f"ws-idem-seq-{uuid.uuid4().hex[:8]}"
         ws = Workspace(
@@ -96,7 +98,9 @@ async def test_sequential_event_replay_idempotency():
         for i in range(N):
             async with async_session() as replay_session:
                 await replay_session.execute(text("RESET ROLE;"))
-                await replay_session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+                from app.core.rls import TENANT_CONTEXT_KEY
+                replay_session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+                await replay_session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
                 db_event = await replay_session.get(Event, evt_id)
                 res = await process_event(replay_session, db_event)
                 await replay_session.commit()
@@ -109,7 +113,9 @@ async def test_sequential_event_replay_idempotency():
         # Query database to confirm exactly 1 incident exists for this workspace and repo
         async with async_session() as verify_session:
             await verify_session.execute(text("RESET ROLE;"))
-            await verify_session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+            from app.core.rls import TENANT_CONTEXT_KEY
+            verify_session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+            await verify_session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
             incidents = (await verify_session.execute(
                 select(Incident).where(
                     Incident.workspace_id == ws_id,
@@ -133,7 +139,9 @@ async def test_concurrent_event_replay_idempotency():
 
     async with async_session() as session:
         await session.execute(text("RESET ROLE;"))
-        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+        from app.core.rls import TENANT_CONTEXT_KEY
+        session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
 
         ws_id = f"ws-idem-conc-{uuid.uuid4().hex[:8]}"
         ws = Workspace(
@@ -192,7 +200,9 @@ async def test_concurrent_event_replay_idempotency():
     async def worker_task():
         async with async_session() as task_session:
             await task_session.execute(text("RESET ROLE;"))
-            await task_session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+            from app.core.rls import TENANT_CONTEXT_KEY
+            task_session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+            await task_session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
             db_event = await task_session.get(Event, evt_id)
             result = await process_event(task_session, db_event)
             await task_session.commit()
