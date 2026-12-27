@@ -53,25 +53,6 @@ class VCService:
             return data.get("values", [])
 
     @staticmethod
-    async def fetch_github_tree(token: str, owner: str, repo: str, path: str = "") -> List[Dict[str, Any]]:
-        async with httpx.AsyncClient() as client:
-            # GitHub 'contents' API returns a list of items for a directory
-            url = f"https://api.github.com/repos/{owner}/{repo}/contents/{path.lstrip('/')}"
-            response = await client.get(
-                url,
-                headers={
-                    "Authorization": f"Bearer {token}",
-                    "Accept": "application/vnd.github.v3+json",
-                    "User-Agent": "NexOps-Intelligence-Engine"
-                }
-            )
-            # Handle empty repositories (GitHub returns 404 for /contents/ if no commits)
-            if response.status_code == 404:
-                return []
-            response.raise_for_status()
-            return response.json()
-
-    @staticmethod
     async def fetch_github_file_content(token: str, owner: str, repo: str, path: str) -> Dict[str, Any]:
         async with httpx.AsyncClient() as client:
             url = f"https://api.github.com/repos/{owner}/{repo}/contents/{path.lstrip('/')}"
