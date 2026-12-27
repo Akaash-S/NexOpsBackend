@@ -571,16 +571,18 @@ async def github_callback(
     # Encrypt and save the token to the user identified by the validated state token
     encrypted_token = encrypt_secret(access_token)
 
-    user_result = await session.execute(select(User).where(User.id == uid))  # type: ignore
-    user = user_result.scalar_one_or_none()
+    from app.core.rls import rls_bypass
+    async with rls_bypass(session):
+        user_result = await session.execute(select(User).where(User.id == uid))  # type: ignore
+        user = user_result.scalar_one_or_none()
 
-    if not user:
-        logger.error(f"GitHub OAuth callback: no user found for uid={uid} from validated state.")
-        return RedirectResponse(f"{_frontend}/onboarding?error=user_not_found")
+        if not user:
+            logger.error(f"GitHub OAuth callback: no user found for uid={uid} from validated state.")
+            return RedirectResponse(f"{_frontend}/onboarding?error=user_not_found")
 
-    user.github_access_token = encrypted_token
-    session.add(user)
-    await session.commit()  # type: ignore
+        user.github_access_token = encrypted_token
+        session.add(user)
+        await session.commit()  # type: ignore
     await invalidate_user_cache(user.id)
     logger.info(f"Successfully saved encrypted GitHub access token for user {user.id}")
 

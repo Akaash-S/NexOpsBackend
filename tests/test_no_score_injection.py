@@ -46,7 +46,9 @@ async def test_payload_score_boost_ignored():
 
     async with async_session() as session:
         await session.execute(text("RESET ROLE;"))
-        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+        from app.core.rls import TENANT_CONTEXT_KEY
+        session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
 
         ws_id = f"ws-sec-{uuid.uuid4().hex[:8]}"
         ws = Workspace(
@@ -153,7 +155,9 @@ async def test_payload_parity_clean_vs_boost_payload():
 
     async with async_session() as session:
         await session.execute(text("RESET ROLE;"))
-        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+        from app.core.rls import TENANT_CONTEXT_KEY
+        session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
 
         ws_id = f"ws-parity-{uuid.uuid4().hex[:8]}"
         ws = Workspace(id=ws_id, name="Parity WS", color="blue", provider="github", status="connected", created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc))
@@ -237,7 +241,9 @@ async def test_reason_string_never_emits_test_score_boost():
 
     async with async_session() as session:
         await session.execute(text("RESET ROLE;"))
-        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+        from app.core.rls import TENANT_CONTEXT_KEY
+        session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
 
         ws_id = f"ws-reason-{uuid.uuid4().hex[:8]}"
         ws = Workspace(id=ws_id, name="Reason Test WS", color="orange", provider="github", status="connected", created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc))

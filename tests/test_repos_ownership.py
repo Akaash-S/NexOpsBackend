@@ -41,7 +41,9 @@ async def test_repo_list_and_detail_tenant_isolation():
 
     async with async_session() as session:
         await session.execute(text("RESET ROLE;"))
-        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+        from app.core.rls import TENANT_CONTEXT_KEY
+        session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
 
         # Setup Workspace A + User A + Repos A1, A2
         ws_a_id = f"ws-repo-a-{uuid.uuid4().hex[:8]}"
@@ -113,7 +115,9 @@ async def test_repo_list_and_detail_tenant_isolation():
 
         finally:
             await session.execute(text("RESET ROLE;"))
-            await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+            from app.core.rls import TENANT_CONTEXT_KEY
+            session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+            await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
             for tbl in [Repo, User, Workspace]:
                 stmt = select(tbl).where(tbl.id.in_([repo_a1_id, repo_a2_id, repo_b1_id, usr_a_id, usr_b_id, usr_c_id, ws_a_id, ws_b_id]))
                 res = await session.execute(stmt)

@@ -8,6 +8,7 @@ import logging
 from sqlmodel import SQLModel
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from app.core.config import settings
+import app.core.rls  # noqa: F401  # Registers after_begin tenant-context listener
 
 logger = logging.getLogger("nexops.database")
 
@@ -57,13 +58,5 @@ async def init_db():
 async def get_session() -> AsyncGenerator[AsyncSession, None]:
     """Dependency injection: yields an async DB session per request."""
     async with async_session() as session:
-        try:
-            yield session
-        finally:
-            try:
-                from sqlalchemy import text
-                await session.execute(text("RESET ALL;"))
-            except Exception:
-                pass
-            await session.close()
+        yield session
 

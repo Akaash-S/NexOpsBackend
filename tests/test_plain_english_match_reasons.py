@@ -46,7 +46,9 @@ async def test_factor_same_repo():
 
     async with async_session() as session:
         await session.execute(text("RESET ROLE;"))
-        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+        from app.core.rls import TENANT_CONTEXT_KEY
+        session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
 
         ws_id = f"ws-same-{uuid.uuid4().hex[:8]}"
         ws = Workspace(id=ws_id, name="Same Repo WS", color="blue", provider="github", status="connected", created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc))
@@ -93,7 +95,9 @@ async def test_factor_direct_dependency_1hop():
 
     async with async_session() as session:
         await session.execute(text("RESET ROLE;"))
-        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+        from app.core.rls import TENANT_CONTEXT_KEY
+        session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
 
         ws_id = f"ws-1hop-{uuid.uuid4().hex[:8]}"
         ws = Workspace(id=ws_id, name="1Hop WS", color="blue", provider="github", status="connected", created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc))
@@ -147,7 +151,9 @@ async def test_factor_transitive_dependency_2hop():
 
     async with async_session() as session:
         await session.execute(text("RESET ROLE;"))
-        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+        from app.core.rls import TENANT_CONTEXT_KEY
+        session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
 
         ws_id = f"ws-2hop-{uuid.uuid4().hex[:8]}"
         ws = Workspace(id=ws_id, name="2Hop WS", color="blue", provider="github", status="connected", created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc))
@@ -204,7 +210,9 @@ async def test_factor_transitive_dependency_3hop():
 
     async with async_session() as session:
         await session.execute(text("RESET ROLE;"))
-        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+        from app.core.rls import TENANT_CONTEXT_KEY
+        session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
 
         ws_id = f"ws-3hop-{uuid.uuid4().hex[:8]}"
         ws = Workspace(id=ws_id, name="3Hop WS", color="blue", provider="github", status="connected", created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc))
@@ -260,7 +268,9 @@ async def test_factor_temporal_tiers():
 
     async with async_session() as session:
         await session.execute(text("RESET ROLE;"))
-        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+        from app.core.rls import TENANT_CONTEXT_KEY
+        session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
 
         ws_id = f"ws-temp-{uuid.uuid4().hex[:8]}"
         ws = Workspace(id=ws_id, name="Temporal WS", color="blue", provider="github", status="connected", created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc))
@@ -332,7 +342,9 @@ async def test_factor_past_precedent():
 
     async with async_session() as session:
         await session.execute(text("RESET ROLE;"))
-        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+        from app.core.rls import TENANT_CONTEXT_KEY
+        session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
 
         ws_id = f"ws-prec-{uuid.uuid4().hex[:8]}"
         ws = Workspace(id=ws_id, name="Precedent WS", color="blue", provider="github", status="connected", created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc))
@@ -473,7 +485,9 @@ async def test_factor_deploy_risk_elevated():
 
     async with async_session() as session:
         await session.execute(text("RESET ROLE;"))
-        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+        from app.core.rls import TENANT_CONTEXT_KEY
+        session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
 
         ws_id = f"ws-risk-{uuid.uuid4().hex[:8]}"
         ws = Workspace(id=ws_id, name="Risk WS", color="blue", provider="github", status="connected", created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc))
@@ -539,7 +553,9 @@ async def test_deployment_risk_helper_sentences():
 
     async with async_session() as session:
         await session.execute(text("RESET ROLE;"))
-        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+        from app.core.rls import TENANT_CONTEXT_KEY
+        session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
 
         ws_id = f"ws-rh-{uuid.uuid4().hex[:8]}"
         ws = Workspace(id=ws_id, name="Risk Helper WS", color="blue", provider="github", status="connected", created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc))
@@ -591,7 +607,9 @@ async def test_arithmetic_patterns_scanner():
 
     async with async_session() as session:
         await session.execute(text("RESET ROLE;"))
-        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+        from app.core.rls import TENANT_CONTEXT_KEY
+        session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
 
         # Setup test workspace and scenarios covering all branches
         ws_id = f"ws-scan-{uuid.uuid4().hex[:8]}"
@@ -742,7 +760,9 @@ async def test_workspace_scoping_and_isolation():
 
     async with async_session() as session:
         await session.execute(text("RESET ROLE;"))
-        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+        from app.core.rls import TENANT_CONTEXT_KEY
+        session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
 
         # Workspace A
         ws_a_id = f"ws-iso-a-{uuid.uuid4().hex[:8]}"

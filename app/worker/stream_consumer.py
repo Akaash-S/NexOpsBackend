@@ -122,11 +122,9 @@ async def handle_message(msg_id: str, fields: dict):
 
     try:
         async with async_session() as session:
+            from app.core.rls import set_tenant_context
             # 1. Set GUC to scope the DB session to this workspace
-            await session.execute(
-                text("SELECT set_config('nexops.current_workspace_id', :workspace_id, false)"),
-                {"workspace_id": workspace_id}
-            )
+            await set_tenant_context(session, workspace_id=workspace_id)
 
             # 2. Fetch the event
             result = await session.execute(select(Event).where(Event.id == event_id))
@@ -198,31 +196,32 @@ async def github_auto_sync_loop():
     await asyncio.sleep(10)  # Initial startup delay
     while True:
         try:
-            # 1. Fetch user IDs requiring sync in an initial light query
+            # 1. Fetch user IDs requiring sync in an initial light query (narrow RLS bypass)
             user_ids = []
             async with async_session() as session:
+                from app.core.rls import rls_bypass
                 from app.models.user import User
-                result = await session.execute(
-                    select(User.id).where(User.github_access_token.isnot(None), User.workspace_id.isnot(None))
-                )
-                user_ids = result.scalars().all()
+                async with rls_bypass(session):
+                    result = await session.execute(
+                        select(User.id).where(User.github_access_token.isnot(None), User.workspace_id.isnot(None))
+                    )
+                    user_ids = result.scalars().all()
 
             # 2. Sync each user in a dedicated, isolated AsyncSession
             for uid in user_ids:
                 try:
                     async with async_session() as session:
+                        from app.core.rls import rls_bypass, set_tenant_context
                         from app.models.user import User
                         from app.api.routes.integrations import _perform_sync, SyncRequest
 
-                        db_user = await session.get(User, uid)
+                        async with rls_bypass(session):
+                            db_user = await session.get(User, uid)
                         if not db_user or not db_user.workspace_id:
                             continue
 
                         # Scope DB session context for RLS
-                        await session.execute(
-                            text("SELECT set_config('nexops.current_workspace_id', :workspace_id, false), set_config('nexops.current_user_id', :user_id, false)"),
-                            {"workspace_id": db_user.workspace_id, "user_id": db_user.id}
-                        )
+                        await set_tenant_context(session, workspace_id=db_user.workspace_id, user_id=db_user.id)
 
                         req = SyncRequest(provider="github", token="use_stored_token", workspaceId=db_user.workspace_id)
                         await _perform_sync(req, db_user, session)

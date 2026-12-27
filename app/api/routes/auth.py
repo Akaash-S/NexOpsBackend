@@ -218,46 +218,44 @@ async def verify_email_otp(
     await delete_cached_data(cooldown_key)
 
     # 5. Provision or update User in SQL database (Bypass RLS for cross-tenant user lookup by email)
-    from sqlalchemy import text
-    await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false)"))
+    from app.core.rls import rls_bypass, set_tenant_context
+    async with rls_bypass(session):
+        result = await session.execute(select(User).where(User.email == email_clean))
+        user = result.scalars().first()
 
-    result = await session.execute(select(User).where(User.email == email_clean))
-    user = result.scalars().first()
+        if not user:
+            # Create a new user with unique workspace ID and email_verified = True
+            uid = f"usr-{secrets.token_hex(8)}"
+            user_ws_id = f"ws-{uid[:12]}"
 
-    if not user:
-        # Create a new user with unique workspace ID and email_verified = True
-        uid = f"usr-{secrets.token_hex(8)}"
-        user_ws_id = f"ws-{uid[:12]}"
+            ws_res = await session.execute(select(Workspace).where(Workspace.id == user_ws_id))
+            user_ws = ws_res.scalars().first()
+            if not user_ws:
+                await set_tenant_context(session, workspace_id=user_ws_id)
+                user_ws = Workspace(id=user_ws_id, name=f"{email_clean.split('@')[0]}'s Workspace", color="blue")
+                session.add(user_ws)
+                await session.flush()
 
-        ws_res = await session.execute(select(Workspace).where(Workspace.id == user_ws_id))
-        user_ws = ws_res.scalars().first()
-        if not user_ws:
-            from sqlalchemy import text
-            await session.execute(
-                text("SELECT set_config('nexops.current_workspace_id', :ws_id, false), set_config('nexops.bypass_rls', 'true', false)"),
-                {"ws_id": user_ws_id}
+            user = User(
+                id=uid,
+                email=email_clean,
+                full_name=email_clean.split("@")[0].capitalize(),
+                role="member",
+                workspace_id=user_ws_id,
+                email_verified=True,
             )
-            user_ws = Workspace(id=user_ws_id, name=f"{email_clean.split('@')[0]}'s Workspace", color="blue")
-            session.add(user_ws)
-            await session.flush()
-
-        user = User(
-            id=uid,
-            email=email_clean,
-            full_name=email_clean.split("@")[0].capitalize(),
-            role="member",
-            workspace_id=user_ws_id,
-            email_verified=True,
-        )
-        session.add(user)
-        await session.commit()
-        await session.refresh(user)
-    else:
-        if not user.email_verified:
-            user.email_verified = True
             session.add(user)
             await session.commit()
             await session.refresh(user)
+        else:
+            if not user.email_verified:
+                user.email_verified = True
+                session.add(user)
+                await session.commit()
+                await session.refresh(user)
+
+    if user and user.workspace_id:
+        await set_tenant_context(session, workspace_id=user.workspace_id, user_id=user.id)
 
     # 6. Issue Firebase Custom Auth Token
     custom_token_bytes = firebase_auth.create_custom_token(user.id)

@@ -51,7 +51,9 @@ async def test_fix1_deduplication():
 
     async with async_session() as session:
         await session.execute(text("RESET ROLE;"))
-        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+        from app.core.rls import TENANT_CONTEXT_KEY
+        session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
 
         ws_id = f"ws-dedup-{uuid.uuid4().hex[:8]}"
         ws = Workspace(id=ws_id, name="Dedup WS", color="blue", provider="github", status="connected", created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc))
@@ -134,7 +136,9 @@ async def test_fix2_score_capping():
 
     async with async_session() as session:
         await session.execute(text("RESET ROLE;"))
-        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+        from app.core.rls import TENANT_CONTEXT_KEY
+        session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
 
         ws_id = f"ws-cap-{uuid.uuid4().hex[:8]}"
         ws = Workspace(id=ws_id, name="Capping WS", color="green", provider="github", status="connected", created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc))
@@ -263,7 +267,9 @@ async def test_fix3_unique_constraint():
 
     async with async_session() as session:
         await session.execute(text("RESET ROLE;"))
-        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', false);"))
+        from app.core.rls import TENANT_CONTEXT_KEY
+        session.info[TENANT_CONTEXT_KEY] = {"workspace_id": "", "user_id": "", "bypass_rls": "true"}
+        await session.execute(text("SELECT set_config('nexops.bypass_rls', 'true', true);"))
 
         ws_id = f"ws-uq-{uuid.uuid4().hex[:8]}"
         ws = Workspace(id=ws_id, name="UQ WS", color="blue", provider="github", status="connected", created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc))
