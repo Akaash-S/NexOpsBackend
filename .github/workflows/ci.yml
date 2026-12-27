@@ -15,7 +15,7 @@ jobs:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_USER: nexops_app_role
+          POSTGRES_USER: postgres
           POSTGRES_PASSWORD: ci_ephemeral_password
           POSTGRES_DB: nexops_ci
         ports:
@@ -42,7 +42,7 @@ jobs:
       API_PREFIX: /api/v1
       ALLOW_MOCK_AUTH: "false"
       DATABASE_URL: postgresql+asyncpg://nexops_app_role:ci_ephemeral_password@localhost:5432/nexops_ci
-      LOCAL_MIGRATION_DATABASE_URL: postgresql+asyncpg://nexops_app_role:ci_ephemeral_password@localhost:5432/nexops_ci
+      LOCAL_MIGRATION_DATABASE_URL: postgresql+asyncpg://postgres:ci_ephemeral_password@localhost:5432/nexops_ci
       REDIS_URL: redis://localhost:6379
       REDIS_MAX_CONNECTIONS: 50
       CORS_ORIGINS: '["http://localhost:3000"]'
@@ -88,9 +88,54 @@ jobs:
         run: |
           echo '{"type": "service_account", "project_id": "nexops-ci-test"}' > /tmp/firebase-service-account.json
 
-      - name: Run Database Migrations (Alembic)
+      - name: Create Non-Superuser App Role
+        run: |
+          python3 -c "
+          import asyncio, asyncpg, os
+          async def setup():
+              dsn = os.environ['LOCAL_MIGRATION_DATABASE_URL'].replace('+asyncpg', '')
+              conn = await asyncpg.connect(dsn)
+              await conn.execute('''
+                  DO \$\$
+                  BEGIN
+                      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nexops_app_role') THEN
+                          CREATE ROLE nexops_app_role NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS LOGIN PASSWORD 'ci_ephemeral_password';
+                      ELSE
+                          ALTER ROLE nexops_app_role NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS LOGIN PASSWORD 'ci_ephemeral_password';
+                      END IF;
+                  END
+                  \$\$;
+              ''')
+              await conn.close()
+          asyncio.run(setup())
+          "
+
+      - name: Run Database Migrations (Alembic as Owner)
         run: |
           alembic -x target=local upgrade head
+
+      - name: Enforce Least-Privilege App Role Grants & Verify Role
+        run: |
+          python3 -c "
+          import asyncio, asyncpg, os
+          async def harden():
+              owner_dsn = os.environ['LOCAL_MIGRATION_DATABASE_URL'].replace('+asyncpg', '')
+              conn = await asyncpg.connect(owner_dsn)
+              await conn.execute('REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM nexops_app_role;')
+              await conn.execute('GRANT USAGE ON SCHEMA public TO nexops_app_role;')
+              await conn.execute('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO nexops_app_role;')
+              await conn.execute('REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM nexops_app_role;')
+              await conn.execute('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO nexops_app_role;')
+              await conn.close()
+
+              app_dsn = os.environ['DATABASE_URL'].replace('+asyncpg', '')
+              app_conn = await asyncpg.connect(app_dsn)
+              row = await app_conn.fetchrow('SELECT current_user, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user')
+              print('CI App Role:', dict(row))
+              assert row['rolsuper'] is False and row['rolbypassrls'] is False
+              await app_conn.close()
+          asyncio.run(harden())
+          "
 
       - name: Run Full Test Suite with Coverage
         run: |
