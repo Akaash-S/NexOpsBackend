@@ -120,6 +120,7 @@ async def test_db_error_during_lookup_returns_503():
     with pytest.raises(HTTPException) as exc_info:
         await verify_pagerduty_signature(req, session=mock_session)
     assert exc_info.value.status_code == 503
+    assert exc_info.value.detail == "Service temporarily unavailable."
 
 
 @pytest.mark.asyncio
