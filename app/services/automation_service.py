@@ -33,6 +33,10 @@ DEFAULT_REACTIONS = {
 
 async def process_event(session: AsyncSession, event: Event) -> dict:
     """The main automation pipeline (NexOps Intelligence Engine)."""
+    if event.processed:
+        logger.info(f"Skipping already-processed event {event.id}")
+        return {"event_id": event.id, "skipped": True, "incident_id": None}
+
     from app.services.impact_service import propagate_impact, get_downstream_repos
     from app.services.incident_service import get_or_create_incident
     
