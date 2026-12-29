@@ -33,6 +33,20 @@ DEFAULT_REACTIONS = {
 
 async def process_event(session: AsyncSession, event: Event) -> dict:
     """The main automation pipeline (NexOps Intelligence Engine)."""
+    if event.processed:
+        logger.info(f"Skipping already-processed event {event.id}")
+        existing_incident_id = None
+        if event.pd_incident_id or event.repo_id:
+            from app.models.incident import Incident
+            q = select(Incident.id).where(Incident.workspace_id == event.workspace_id)
+            if event.pd_incident_id:
+                q = q.where(Incident.pd_incident_id == event.pd_incident_id)
+            else:
+                q = q.where(Incident.root_cause_repo_id == event.repo_id)
+            res = await session.execute(q.order_by(Incident.created_at.desc()).limit(1))
+            existing_incident_id = res.scalars().first()
+        return {"event_id": event.id, "skipped": True, "incident_id": existing_incident_id}
+
     from app.services.impact_service import propagate_impact, get_downstream_repos
     from app.services.incident_service import get_or_create_incident
     

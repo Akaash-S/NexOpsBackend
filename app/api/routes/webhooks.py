@@ -340,13 +340,9 @@ async def github_webhook_handler(
     await session.commit()  # type: ignore
     await session.refresh(new_event)  # type: ignore
 
-    # 5. Trigger Automation Engine (async via Redis Stream, fallback to background tasks if Redis down)
-    from app.services.queue_service import enqueue_event
-    enqueued = await enqueue_event(new_event.id, repo.workspace_id)
-    if not enqueued:
-        logger.warning(f"Redis queue unavailable. Falling back to background task for event {new_event.id}")
-        from app.api.routes.events import _run_automation
-        background_tasks.add_task(_run_automation, new_event.id)
+    # 5. Trigger Automation Engine (single dispatch: heartbeat-gated Redis Stream or in-process)
+    from app.services.queue_service import dispatch_event
+    await dispatch_event(background_tasks, new_event.id, repo.workspace_id)
 
     return JSONResponse(status_code=200, content={"status": "processed", "event_id": new_event.id, "type": event_type})
 
@@ -528,19 +524,9 @@ async def pagerduty_webhook_handler(
     await session.commit()  # type: ignore
     await session.refresh(new_event)  # type: ignore
 
-    # Trigger Automation Engine: single dispatch path (in-process only if enqueue fails or worker heartbeat missing/unreadable)
-    from app.services.queue_service import enqueue_event
-    from app.core.redis import redis_client
-    enqueued = await enqueue_event(new_event.id, repo.workspace_id)
-    worker_healthy = False
-    if enqueued and redis_client:
-        try:
-            worker_healthy = bool(await redis_client.get("nexops:worker:heartbeat"))
-        except Exception as hb_err:
-            logger.warning(f"Failed to read worker heartbeat from Redis: {hb_err}")
-    if not enqueued or not worker_healthy:
-        from app.api.routes.events import _run_automation
-        background_tasks.add_task(_run_automation, new_event.id)
+    # Trigger Automation Engine (single dispatch: heartbeat-gated Redis Stream or in-process)
+    from app.services.queue_service import dispatch_event
+    await dispatch_event(background_tasks, new_event.id, repo.workspace_id)
 
     logger.info(f"PagerDuty incident.triggered processed: NexOps event {new_event.id} "
                 f"repo={repo.name} pd_event_id={pd_event_id} pd_incident_id={pd_incident_id!r}")
