@@ -49,8 +49,9 @@ def get_machine_specs() -> Dict[str, str]:
     }
 
 
-async def setup_test_entities():
+async def setup_test_entities(webhook_secret: str):
     """Create test workspace, user, and repository for load testing."""
+    import app.core.crypto as crypto_mod
     test_id = uuid.uuid4().hex[:8]
     ws_id = f"ws-load-{test_id}"
     user_id = f"usr-load-{test_id}"
@@ -73,6 +74,7 @@ async def setup_test_entities():
             email=f"load-{test_id}@example.com",
             full_name="Load Tester",
             workspace_id=ws_id,
+            pagerduty_webhook_secret=crypto_mod.encrypt_secret(webhook_secret),
         )
         session.add(user)
         await session.flush()
@@ -260,9 +262,9 @@ async def main():
     await init_redis()
 
     # Setup entities
-    ws_id, user_id, repo_id, test_id = await setup_test_entities()
-    secret = settings.PAGERDUTY_WEBHOOK_SECRET or "local-load-test-secret-key"
-    settings.PAGERDUTY_WEBHOOK_SECRET = secret
+    import secrets as secrets_mod
+    secret = secrets_mod.token_hex(32)
+    ws_id, user_id, repo_id, test_id = await setup_test_entities(secret)
     uid_token = _make_pd_uid_token(user_id)
 
     transport = httpx.ASGITransport(app=app)

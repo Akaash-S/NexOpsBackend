@@ -56,72 +56,48 @@ async def verify_pagerduty_signature(
 ):
     """
     Validate the PagerDuty webhook HMAC-SHA256 signature.
-    Supports multi-tenancy: looks up user's secret from the db using the 'uid' query parameter.
-    Falls back to settings.PAGERDUTY_WEBHOOK_SECRET if 'uid' is not present or user has no secret.
+    Requires a validly signed 'uid' query parameter and verifies against that user's
+    encrypted per-user webhook secret (no global-secret fallback).
+    Stores the verified User on request.state.verified_pd_user for the handler.
     """
+    from app.models.user import User
+    from app.core.crypto import decrypt_secret
+    from app.api.routes.integrations import _verify_pd_uid_token
+
     uid = request.query_params.get("uid")
-    webhook_secret = None
-    secret_source = "none"
-    user_secret_decryption_failed = False
-    if uid:
-        from app.models.user import User
-        from app.core.crypto import decrypt_secret
-        from app.api.routes.integrations import _verify_pd_uid_token
-        try:
-            # Security audit P2-F5: verify the HMAC-signed uid token before trusting it.
-            # Rejects forged/guessed uids from external callers — only tokens produced by
-            # _make_pd_uid_token (signed with ENCRYPTION_KEY) are accepted.
-            raw_uid = _verify_pd_uid_token(uid)
-        except ValueError as token_err:
-            logger.warning(f"PagerDuty webhook received invalid uid token: {token_err}")
-            raw_uid = None  # fall through to global secret fallback
+    if not uid:
+        raise HTTPException(status_code=401, detail="Missing uid parameter.")
 
-        if raw_uid:
-            try:
-                # rls_bypass context manager guarantees bypass is reset even on exception or early return
-                async with rls_bypass(session):
-                    result = await session.execute(select(User).where(User.id == raw_uid))
-                    user = result.scalars().first()
-                    if user:
-                        # Set workspace and user context for the session (bypass already being reset by CM)
-                        await set_tenant_context(session, workspace_id=user.workspace_id, user_id=user.id)
-                    if user and user.pagerduty_webhook_secret:
-                        try:
-                            webhook_secret = decrypt_secret(user.pagerduty_webhook_secret)
-                            secret_source = f"user:{raw_uid}"
-                            logger.info(f"Using per-user PagerDuty webhook secret for user {raw_uid}")
-                        except Exception as dec_err:
-                            user_secret_decryption_failed = True
-                            logger.warning(
-                                f"PagerDuty webhook secret decryption failed for user {raw_uid} "
-                                f"(key rotation or corrupted credential): {type(dec_err).__name__}"
-                            )
-            except Exception as db_err:
-                logger.error(f"Error looking up PagerDuty secret for user {raw_uid}: {db_err}")
+    try:
+        raw_uid = _verify_pd_uid_token(uid)
+    except ValueError as token_err:
+        logger.warning(f"PagerDuty webhook received invalid uid token: {token_err}")
+        raise HTTPException(status_code=401, detail="Invalid uid token.")
 
-    # FAIL CLOSED: If the user configured a per-user secret but decryption failed (e.g. key rotation),
-    # do NOT fall through to global secret. Reject immediately with HTTP 400 Bad Request (non-retryable for PagerDuty).
-    if user_secret_decryption_failed:
+    try:
+        async with rls_bypass(session):
+            result = await session.execute(select(User).where(User.id == raw_uid))
+            user = result.scalars().first()
+    except Exception as db_err:
+        logger.error(f"Database error looking up PagerDuty secret for user {raw_uid}: {db_err}")
+        raise HTTPException(status_code=503, detail="Service temporarily unavailable.")
+
+    if not user or not user.pagerduty_webhook_secret:
+        raise HTTPException(status_code=401, detail="PagerDuty webhook secret not configured for user.")
+
+    if user.workspace_id:
+        await set_tenant_context(session, workspace_id=user.workspace_id, user_id=user.id)
+
+    try:
+        webhook_secret = decrypt_secret(user.pagerduty_webhook_secret)
+    except Exception as dec_err:
         logger.error(
-            f"Rejecting PagerDuty webhook: user {raw_uid} has a configured webhook secret that failed decryption. "
-            "Reconnect required."
+            f"Rejecting PagerDuty webhook: user {raw_uid} webhook secret decryption failed "
+            f"({type(dec_err).__name__})."
         )
-        raise HTTPException(
-            status_code=400,
-            detail="PagerDuty integration credentials invalid: reconnect required."
-        )
-
-    if not webhook_secret:
-        webhook_secret = settings.PAGERDUTY_WEBHOOK_SECRET
-        if webhook_secret:
-            secret_source = "global_env"
-            logger.info("Using global settings.PAGERDUTY_WEBHOOK_SECRET fallback")
-
-    if not webhook_secret:
-        logger.error("No PagerDuty webhook secret found (per-user or global) — rejecting webhook request.")
         raise HTTPException(
             status_code=503,
-            detail="Webhook endpoint not configured: server secret is missing."
+            detail="PagerDuty integration credentials unavailable: reconnect required."
         )
 
     pd_signature = request.headers.get("X-PagerDuty-Signature")
@@ -130,15 +106,14 @@ async def verify_pagerduty_signature(
 
     body = await request.body()
 
-    # PagerDuty sends "v1=<hex>,v1=<hex>" — validate against any v1 hash present
-    v1_hash = None
+    # PagerDuty sends "v1=<hex>,v1=<hex>" — accept if ANY v1= value matches (constant-time)
+    v1_hashes = []
     for segment in pd_signature.split(","):
         segment = segment.strip()
         if segment.startswith("v1="):
-            v1_hash = segment[3:]
-            break
+            v1_hashes.append(segment[3:])
 
-    if not v1_hash:
+    if not v1_hashes:
         raise HTTPException(status_code=401, detail="No v1 signature found in X-PagerDuty-Signature.")
 
     expected = hmac.new(
@@ -147,14 +122,20 @@ async def verify_pagerduty_signature(
         hashlib.sha256
     ).hexdigest()
 
-    if not hmac.compare_digest(expected, v1_hash):
+    matched = False
+    for v1_hash in v1_hashes:
+        if hmac.compare_digest(expected, v1_hash):
+            matched = True
+
+    if not matched:
         secret_fp = hashlib.sha256(webhook_secret.encode()).hexdigest()[:8]
         logger.warning(
-            f"PagerDuty HMAC signature verification failed (source={secret_source}, "
-            f"secret_len={len(webhook_secret)}, secret_fp={secret_fp}). "
-            f"Expected {expected[:8]}... received {v1_hash[:8]}..."
+            f"PagerDuty HMAC signature verification failed (user={raw_uid}, "
+            f"secret_len={len(webhook_secret)}, secret_fp={secret_fp})."
         )
         raise HTTPException(status_code=401, detail="Invalid PagerDuty signature.")
+
+    request.state.verified_pd_user = user
 
 
 @router.post("/github")
@@ -420,34 +401,19 @@ async def pagerduty_webhook_handler(
     logger.info(f"PagerDuty webhook: event_type={event_type} pd_event_id={pd_event_id} "
                 f"pd_incident_id={pd_incident_id} service={pd_service_name!r}")
 
-    # --- Extract user & workspace context early ---
-    uid = request.query_params.get("uid")
-    target_user = None
-    target_workspace_id = None
-    if uid:
-        from app.api.routes.integrations import _verify_pd_uid_token
-        from app.models.user import User
-        try:
-            raw_uid = _verify_pd_uid_token(uid)
-        except ValueError:
-            raw_uid = uid.split('.')[0]
-        async with rls_bypass(session):
-            res_user = await session.execute(select(User).where(User.id == raw_uid))
-            target_user = res_user.scalars().first()
-            if target_user:
-                target_workspace_id = target_user.workspace_id
+    # --- Use verified user from verify_pagerduty_signature (request.state) ---
+    target_user = getattr(request.state, "verified_pd_user", None)
+    target_workspace_id = target_user.workspace_id if target_user else None
 
-    # Security & Isolation Hardening: Reject requests where target workspace identity cannot be resolved.
-    # Prevents silent fallback to unscoped cross-workspace operations.
     if not target_workspace_id:
-        logger.warning(f"PagerDuty webhook rejected — target workspace identity could not be resolved from uid={uid!r}.")
+        logger.warning("PagerDuty webhook rejected — verified user has no workspace_id.")
         return JSONResponse(
-            status_code=400,
-            content={"status": "rejected", "reason": "Target workspace identity could not be resolved from uid parameter."}
+            status_code=401,
+            content={"status": "rejected", "reason": "Target workspace identity could not be resolved."}
         )
 
     # Set session RLS workspace context unconditionally
-    await set_tenant_context(session, workspace_id=target_workspace_id)
+    await set_tenant_context(session, workspace_id=target_workspace_id, user_id=target_user.id)
 
     # Hardened workspace-scoped idempotency check: unconditionally filtered by target_workspace_id
     if pd_event_id:
@@ -562,11 +528,19 @@ async def pagerduty_webhook_handler(
     await session.commit()  # type: ignore
     await session.refresh(new_event)  # type: ignore
 
-    # Trigger Automation Engine (run background task for immediate process execution)
+    # Trigger Automation Engine: single dispatch path (in-process only if enqueue fails or worker heartbeat missing/unreadable)
     from app.services.queue_service import enqueue_event
-    await enqueue_event(new_event.id, repo.workspace_id)
-    from app.api.routes.events import _run_automation
-    background_tasks.add_task(_run_automation, new_event.id)
+    from app.core.redis import redis_client
+    enqueued = await enqueue_event(new_event.id, repo.workspace_id)
+    worker_healthy = False
+    if enqueued and redis_client:
+        try:
+            worker_healthy = bool(await redis_client.get("nexops:worker:heartbeat"))
+        except Exception as hb_err:
+            logger.warning(f"Failed to read worker heartbeat from Redis: {hb_err}")
+    if not enqueued or not worker_healthy:
+        from app.api.routes.events import _run_automation
+        background_tasks.add_task(_run_automation, new_event.id)
 
     logger.info(f"PagerDuty incident.triggered processed: NexOps event {new_event.id} "
                 f"repo={repo.name} pd_event_id={pd_event_id} pd_incident_id={pd_incident_id!r}")

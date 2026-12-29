@@ -61,14 +61,14 @@ def _make_mock_request(
     return request
 
 
-# ── TEST 1: Undecryptable webhook secret fails closed with HTTP 400 ───────────
+# ── TEST 1: Undecryptable webhook secret fails closed with HTTP 503 ───────────
 
 @pytest.mark.asyncio
-async def test_undecryptable_webhook_secret_fails_closed_400():
+async def test_undecryptable_webhook_secret_fails_closed_503():
     """
     When a user has a pagerduty_webhook_secret that cannot be decrypted (e.g. encrypted
-    with a foreign key), verify_pagerduty_signature MUST raise HTTP 400 (Bad Request).
-    It MUST NOT fall through to global PAGERDUTY_WEBHOOK_SECRET.
+    with a foreign key), verify_pagerduty_signature MUST raise HTTP 503 (Service Unavailable).
+    It MUST NOT fall through to any global secret or return 400.
     """
     foreign_key = Fernet.generate_key().decode()
     foreign_cipher = Fernet(foreign_key.encode())
@@ -87,7 +87,6 @@ async def test_undecryptable_webhook_secret_fails_closed_400():
     signed_uid = _make_pd_uid_token(user_id)
     body = json.dumps({"event": {"id": "inc-1", "event_type": "incident.triggered"}}).encode()
 
-    # Even if attacker signs with the plain secret or global secret:
     sig = _compute_pd_signature(body, plain_secret)
     req = _make_mock_request(
         body_bytes=body,
@@ -106,8 +105,7 @@ async def test_undecryptable_webhook_secret_fails_closed_400():
     with pytest.raises(HTTPException) as exc_info:
         await verify_pagerduty_signature(req, session=mock_session)
 
-    assert exc_info.value.status_code == 400, f"Expected HTTP 400, got {exc_info.value.status_code}"
-    assert "reconnect required" in exc_info.value.detail.lower()
+    assert exc_info.value.status_code == 503, f"Expected HTTP 503, got {exc_info.value.status_code}"
     # Ensure no secret or ciphertext is leaked in error detail
     assert plain_secret not in exc_info.value.detail
     assert undecryptable_cipher_text not in exc_info.value.detail
@@ -154,18 +152,15 @@ async def test_healthy_per_user_webhook_secret_verifies():
     await verify_pagerduty_signature(req, session=mock_session)
 
 
-# ── TEST 3: Legacy request without 'uid' uses global fallback ─────────────────
+# ── TEST 3: Missing 'uid' is rejected with 401 (no global fallback) ──────────
 
 @pytest.mark.asyncio
-async def test_missing_uid_uses_global_secret_fallback(monkeypatch):
+async def test_missing_uid_rejected_401():
     """
-    Legacy webhook requests without 'uid' parameter fall back to settings.PAGERDUTY_WEBHOOK_SECRET.
+    Webhook requests without 'uid' parameter MUST be rejected with HTTP 401.
     """
-    global_secret = "global-env-pd-secret-999"
-    monkeypatch.setattr(settings, "PAGERDUTY_WEBHOOK_SECRET", global_secret)
-
     body = json.dumps({"event": {"id": "inc-3", "event_type": "incident.triggered"}}).encode()
-    sig = _compute_pd_signature(body, global_secret)
+    sig = _compute_pd_signature(body, "some-shared-secret-999")
 
     req = _make_mock_request(
         body_bytes=body,
@@ -174,30 +169,18 @@ async def test_missing_uid_uses_global_secret_fallback(monkeypatch):
     )
 
     mock_session = AsyncMock()
-    # Should verify against global secret without error
-    await verify_pagerduty_signature(req, session=mock_session)
-
-    # Signature mismatch against global secret must return 401
-    bad_req = _make_mock_request(
-        body_bytes=body,
-        headers={"X-PagerDuty-Signature": "v1=bad_hash_12345"},
-        query_params={},
-    )
     with pytest.raises(HTTPException) as exc_info:
-        await verify_pagerduty_signature(bad_req, session=mock_session)
+        await verify_pagerduty_signature(req, session=mock_session)
     assert exc_info.value.status_code == 401
 
 
-# ── TEST 4: User without configured secret uses global fallback ───────────────
+# ── TEST 4: User without configured secret is rejected with 401 ───────────────
 
 @pytest.mark.asyncio
-async def test_unconfigured_user_uses_global_secret_fallback(monkeypatch):
+async def test_unconfigured_user_rejected_401():
     """
-    A user whose pagerduty_webhook_secret is None legitimately falls back to global secret.
+    A user whose pagerduty_webhook_secret is None MUST be rejected with HTTP 401.
     """
-    global_secret = "global-env-pd-secret-888"
-    monkeypatch.setattr(settings, "PAGERDUTY_WEBHOOK_SECRET", global_secret)
-
     user_id = f"user-{uuid.uuid4().hex[:8]}"
     test_user = User(
         id=user_id,
@@ -208,7 +191,7 @@ async def test_unconfigured_user_uses_global_secret_fallback(monkeypatch):
 
     signed_uid = _make_pd_uid_token(user_id)
     body = json.dumps({"event": {"id": "inc-4", "event_type": "incident.triggered"}}).encode()
-    sig = _compute_pd_signature(body, global_secret)
+    sig = _compute_pd_signature(body, "some-shared-secret-888")
 
     req = _make_mock_request(
         body_bytes=body,
@@ -223,7 +206,47 @@ async def test_unconfigured_user_uses_global_secret_fallback(monkeypatch):
     mock_result.scalars.return_value = mock_scalars
     mock_session.execute.return_value = mock_result
 
-    await verify_pagerduty_signature(req, session=mock_session)
+    with pytest.raises(HTTPException) as exc_info:
+        await verify_pagerduty_signature(req, session=mock_session)
+    assert exc_info.value.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_old_shared_secret_rejected_401():
+    """
+    A body signed with an old shared secret (e.g. local-dev-dummy-secret) MUST get 401
+    when the user has their own per-user secret.
+    """
+    per_user_secret = "per-user-unique-secret-12345"
+    old_shared_secret = "local-dev-dummy-secret"
+    user_id = f"user-{uuid.uuid4().hex[:8]}"
+    test_user = User(
+        id=user_id,
+        email="sharedcheck@nexops.local",
+        workspace_id=f"ws-{uuid.uuid4().hex[:8]}",
+        pagerduty_webhook_secret=encrypt_secret(per_user_secret),
+    )
+
+    signed_uid = _make_pd_uid_token(user_id)
+    body = json.dumps({"event": {"id": "inc-shared", "event_type": "incident.triggered"}}).encode()
+    sig = _compute_pd_signature(body, old_shared_secret)
+
+    req = _make_mock_request(
+        body_bytes=body,
+        headers={"X-PagerDuty-Signature": sig},
+        query_params={"uid": signed_uid},
+    )
+
+    mock_session = AsyncMock()
+    mock_scalars = MagicMock()
+    mock_scalars.first.return_value = test_user
+    mock_result = MagicMock()
+    mock_result.scalars.return_value = mock_scalars
+    mock_session.execute.return_value = mock_result
+
+    with pytest.raises(HTTPException) as exc_info:
+        await verify_pagerduty_signature(req, session=mock_session)
+    assert exc_info.value.status_code == 401
 
 
 # ── TEST 5: GET /integrations/status reports 'reconnect_required' ──────────────
@@ -370,6 +393,7 @@ async def test_cross_workspace_isolation_decryption_status():
         email="user_b@nexops.local",
         workspace_id=f"ws-b-{uuid.uuid4().hex[:8]}",
         pagerduty_access_token=healthy_token,
+        pagerduty_webhook_secret=encrypt_secret("healthy-pd-secret-b"),
         email_verified=True,
     )
 
