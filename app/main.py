@@ -397,35 +397,31 @@ async def health_check_detailed(
         checks["database_connection"] = {"status": "fail", "latency_ms": db_latency_ms, "error": str(e)}
         all_passed = False
 
-    # 2. Events Query (reuse exact real service query pattern without type_coerce)
-    events_count = 0
+    # 2. Events Query (reuse exact real service query pattern without exposing cross-tenant count)
     events_latency_ms = 0.0
     try:
         seven_days_ago = now_utc - timedelta(days=7)
         t0 = time.perf_counter()
         async with async_session() as session:
-            stmt = select(func.count(Event.id)).where(Event.created_at >= seven_days_ago)
-            res = await session.execute(stmt)
-            events_count = res.scalar() or 0
+            stmt = select(Event.id).where(Event.created_at >= seven_days_ago).limit(1)
+            await session.execute(stmt)
         events_latency_ms = round((time.perf_counter() - t0) * 1000, 2)
-        checks["database_events_query"] = {"status": "pass", "latency_ms": events_latency_ms, "count": events_count}
+        checks["database_events_query"] = {"status": "pass", "latency_ms": events_latency_ms}
     except Exception as e:
         logger.warning(f"Health/detailed events query error: {e}")
         checks["database_events_query"] = {"status": "fail", "latency_ms": events_latency_ms, "error": str(e)}
         all_passed = False
 
-    # 3. Alerts Query (reuse exact real service query pattern without type_coerce)
-    alerts_count = 0
+    # 3. Alerts Query (reuse exact real service query pattern without exposing cross-tenant count)
     alerts_latency_ms = 0.0
     try:
         seven_days_ago = now_utc - timedelta(days=7)
         t0 = time.perf_counter()
         async with async_session() as session:
-            stmt = select(func.count(Alert.id)).where(Alert.created_at >= seven_days_ago)
-            res = await session.execute(stmt)
-            alerts_count = res.scalar() or 0
+            stmt = select(Alert.id).where(Alert.created_at >= seven_days_ago).limit(1)
+            await session.execute(stmt)
         alerts_latency_ms = round((time.perf_counter() - t0) * 1000, 2)
-        checks["database_alerts_query"] = {"status": "pass", "latency_ms": alerts_latency_ms, "count": alerts_count}
+        checks["database_alerts_query"] = {"status": "pass", "latency_ms": alerts_latency_ms}
     except Exception as e:
         logger.warning(f"Health/detailed alerts query error: {e}")
         checks["database_alerts_query"] = {"status": "fail", "latency_ms": alerts_latency_ms, "error": str(e)}

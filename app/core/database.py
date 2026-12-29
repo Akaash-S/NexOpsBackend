@@ -40,19 +40,10 @@ async_session = async_sessionmaker(
 
 
 async def init_db():
-    """Create all tables and run DDL schema migrations on startup."""
-    try:
-        async with engine.begin() as conn:
-            from sqlalchemy import text
-            await conn.execute(text("ALTER TABLE repos ADD COLUMN IF NOT EXISTS user_id VARCHAR;"))
-            await conn.execute(text("ALTER TABLE repos ADD COLUMN IF NOT EXISTS status VARCHAR DEFAULT 'active';"))
-            await conn.execute(text("UPDATE repos SET status = 'active' WHERE status IS NULL;"))
-            await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS github_last_synced_at TIMESTAMP;"))
-            await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN DEFAULT FALSE;"))
-            await conn.execute(text("ALTER TABLE incidents ADD COLUMN IF NOT EXISTS affected_users INTEGER DEFAULT 0;"))
-            await conn.run_sync(SQLModel.metadata.create_all)
-    except Exception as e:
-        logger.warning(f"init_db schema check warning: {e}")
+    """Verify database connectivity on startup. Schema DDL is managed exclusively by Alembic."""
+    from sqlalchemy import text
+    async with engine.connect() as conn:
+        await conn.execute(text("SELECT 1"))
 
 
 async def get_session() -> AsyncGenerator[AsyncSession, None]:
