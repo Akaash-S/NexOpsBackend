@@ -652,6 +652,11 @@ async def get_integration_status(
             pagerduty_note = "Stored API token cannot be decrypted with current encryption key. Please reconnect."
         else:
             pagerduty_note = "Stored webhook secret cannot be decrypted with current encryption key. Please reconnect."
+    elif has_valid_token and not fresh_user.pagerduty_webhook_secret:
+        pagerduty_connected = False
+        pagerduty_status = "reconnect_required"
+        pagerduty_config = "Reconnect Required (Webhook Secret Missing)"
+        pagerduty_note = "Webhook secret is missing. Please reconnect PagerDuty."
     elif has_valid_token:
         pagerduty_connected = True
         pagerduty_status = "connected"
@@ -839,9 +844,10 @@ async def connect_pagerduty(
     )
 
     if is_local:
-        logger.warning(f"Local development environment detected ({webhook_url}). Skipping PagerDuty webhook registration and using local dummy credentials.")
+        import secrets
+        logger.warning(f"Local development environment detected ({webhook_url}). Skipping PagerDuty webhook registration and using random per-user secret.")
         subscription_id = "local-dev-dummy-id"
-        webhook_secret = settings.PAGERDUTY_WEBHOOK_SECRET or "local-dev-dummy-secret"
+        webhook_secret = secrets.token_hex(32)
     else:
         try:
             subscription = await pagerduty_service.create_webhook_subscription(token, webhook_url)
@@ -850,9 +856,10 @@ async def connect_pagerduty(
         except Exception as e:
             error_msg = str(e)
             if "URL is not allowed" in error_msg:
-                logger.warning(f"PagerDuty rejected local URL ({webhook_url}) during webhook registration. Falling back to local integration mode.")
+                import secrets
+                logger.warning(f"PagerDuty rejected local URL ({webhook_url}) during webhook registration. Falling back to random per-user secret.")
                 subscription_id = "local-dev-dummy-id"
-                webhook_secret = settings.PAGERDUTY_WEBHOOK_SECRET or "local-dev-dummy-secret"
+                webhook_secret = secrets.token_hex(32)
             else:
                 logger.error(f"Failed to create PagerDuty webhook subscription: {e}")
                 raise HTTPException(
@@ -938,6 +945,13 @@ async def get_pagerduty_status(
     try:
         from app.core.crypto import decrypt_secret
         token = decrypt_secret(db_user.pagerduty_access_token)
+        if not db_user.pagerduty_webhook_secret:
+            return {
+                "connected": False,
+                "status": "reconnect_required",
+                "subscription_id": None,
+                "message": "PagerDuty webhook secret is missing. Please reconnect."
+            }
         return {
             "connected": True,
             "status": "connected",
