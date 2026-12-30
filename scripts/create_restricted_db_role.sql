@@ -1,47 +1,70 @@
 -- NexOps Restricted Application Database Role & Least-Privilege Grants
 -- =====================================================================
--- Run as the table-owner role (e.g., neondb_owner in Neon, postgres in CI/local)
+-- Run as the table-owner role (e.g., neondb_owner in Neon, nexops_owner/postgres in CI/local)
 -- AFTER running `alembic upgrade head`.
 --
--- Replace placeholders before running:
---   <APP_ROLE_PASSWORD>  -> strong random password (never commit real passwords)
---   current_user         -> automatically binds DEFAULT PRIVILEGES to the owner running this script
+-- Replace <APP_ROLE_PASSWORD> with a strong random password ONLY when creating
+-- the role for the first time (never commit real passwords).
+-- If `nexops_app_role` already exists, its password and attributes are NOT modified,
+-- and this script fails loudly if it has SUPERUSER or BYPASSRLS.
 
 DO $$
+DECLARE
+    v_super boolean;
+    v_bypass boolean;
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nexops_app_role') THEN
+    SELECT rolsuper, rolbypassrls
+      INTO v_super, v_bypass
+      FROM pg_roles
+     WHERE rolname = 'nexops_app_role';
+
+    IF NOT FOUND THEN
         CREATE ROLE nexops_app_role
             WITH LOGIN PASSWORD '<APP_ROLE_PASSWORD>'
             NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
     ELSE
-        ALTER ROLE nexops_app_role
-            WITH LOGIN PASSWORD '<APP_ROLE_PASSWORD>'
-            NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+        IF v_super OR v_bypass THEN
+            RAISE EXCEPTION
+                'Refusing to configure nexops_app_role: existing role has elevated privileges (rolsuper=%, rolbypassrls=%)',
+                v_super, v_bypass;
+        END IF;
     END IF;
 END
 $$;
 
 GRANT USAGE ON SCHEMA public TO nexops_app_role;
 
--- Reset all table grants, then grant least-privilege CRUD
+-- Revoke any prior grants across all existing tables/sequences (including backups/extras)
 REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM nexops_app_role;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO nexops_app_role;
+REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM nexops_app_role;
 
--- Append-only ledger: no UPDATE or DELETE on candidate_cause_feedback_logs
-REVOKE UPDATE, DELETE ON TABLE public.candidate_cause_feedback_logs FROM nexops_app_role;
+-- Named list of tenant/application tables (SELECT, INSERT, UPDATE, DELETE only — NO TRUNCATE)
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
+    public.alerts,
+    public.candidate_causes,
+    public.dependencies,
+    public.deployments,
+    public.events,
+    public.incidents,
+    public.postmortems,
+    public.repos,
+    public.scoring_weight_recalibrations,
+    public.users,
+    public.workspace_acknowledgments,
+    public.workspaces
+TO nexops_app_role;
 
--- Migration metadata: read-only SELECT on alembic_version
-REVOKE ALL PRIVILEGES ON TABLE public.alembic_version FROM nexops_app_role;
+-- Append-only feedback ledger: SELECT, INSERT only (no UPDATE, DELETE, TRUNCATE)
+GRANT SELECT, INSERT ON TABLE public.candidate_cause_feedback_logs TO nexops_app_role;
+
+-- Migration metadata: read-only SELECT only
 GRANT SELECT ON TABLE public.alembic_version TO nexops_app_role;
 
 -- Sequences: USAGE, SELECT only
-REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM nexops_app_role;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO nexops_app_role;
 
--- Future tables & sequences created by the owner running this script
+-- Do not auto-grant privileges on future tables/backups created by the owner
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
     REVOKE ALL ON TABLES FROM nexops_app_role;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public
-    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO nexops_app_role;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
     GRANT USAGE, SELECT ON SEQUENCES TO nexops_app_role;
