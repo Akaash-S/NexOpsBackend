@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import func, case
 
 from app.models.alert import Alert
+from app.models.candidate_cause import CandidateCause
 from app.models.repo import Repo
 from app.schemas.alert_schema import AlertCreate
 

@@ -118,14 +118,13 @@ jobs:
         run: |
           python3 -c "
           import asyncio, asyncpg, os
+          from pathlib import Path
           async def harden():
+              sql = Path('scripts/create_restricted_db_role.sql').read_text(encoding='utf-8')
+              sql = sql.replace('<APP_ROLE_PASSWORD>', 'ci_ephemeral_password')
               owner_dsn = os.environ['LOCAL_MIGRATION_DATABASE_URL'].replace('+asyncpg', '')
               conn = await asyncpg.connect(owner_dsn)
-              await conn.execute('REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM nexops_app_role;')
-              await conn.execute('GRANT USAGE ON SCHEMA public TO nexops_app_role;')
-              await conn.execute('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO nexops_app_role;')
-              await conn.execute('REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM nexops_app_role;')
-              await conn.execute('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO nexops_app_role;')
+              await conn.execute(sql)
               await conn.close()
 
               app_dsn = os.environ['DATABASE_URL'].replace('+asyncpg', '')
